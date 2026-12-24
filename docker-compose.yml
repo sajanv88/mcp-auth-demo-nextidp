@@ -1,0 +1,80 @@
+# The showcase: two finance APIs (internal only) and two agents (MCP servers) built from the
+# same code. The Finance Viewer agent asks the person for finance:view only; the Finance
+# Approver agent for finance:view and finance:approve.
+#
+#   cp deploy.env.example deploy.env   # fill it in
+#   docker compose --env-file deploy.env up -d --build
+#
+# Put an https reverse proxy in front of 127.0.0.1:8000 (viewer) and 127.0.0.1:8003 (approver):
+# see README.md.
+
+x-app: &app
+  build: .
+  image: mcp-auth:latest
+  restart: unless-stopped
+  read_only: true
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+x-identity: &identity
+  IDP_ISSUER: ${IDP_ISSUER:?set IDP_ISSUER}
+  FINANCE_VIEW_RESOURCE: ${FINANCE_VIEW_RESOURCE:?set FINANCE_VIEW_RESOURCE}
+  FINANCE_APPROVE_RESOURCE: ${FINANCE_APPROVE_RESOURCE:?set FINANCE_APPROVE_RESOURCE}
+
+x-agent: &agent
+  <<: *identity
+  IDP_CLIENT_ID: ${IDP_CLIENT_ID:?set IDP_CLIENT_ID}
+  IDP_CLIENT_SECRET: ${IDP_CLIENT_SECRET:?set IDP_CLIENT_SECRET}
+  FINANCE_VIEW_URL: http://finance-view-api:8001
+  FINANCE_APPROVE_URL: http://finance-approve-api:8002
+
+services:
+  finance-view-api:
+    <<: *app
+    command: ["finance-view-api"]
+    environment:
+      <<: *identity
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/openapi.json')"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+
+  finance-approve-api:
+    <<: *app
+    command: ["finance-approve-api"]
+    environment:
+      <<: *identity
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/openapi.json')"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+
+  finance-viewer-agent:
+    <<: *app
+    command: ["finance-mcp"]
+    environment:
+      <<: *agent
+      MCP_AGENT_NAME: Finance Viewer
+      MCP_SCOPES: "finance:view"
+      MCP_RESOURCE: ${VIEWER_MCP_RESOURCE:?set VIEWER_MCP_RESOURCE}
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on: [finance-view-api, finance-approve-api]
+    healthcheck: &mcp-health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/.well-known/oauth-protected-resource/mcp')"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+
+  finance-approver-agent:
+    <<: *app
+    command: ["finance-mcp"]
+    environment:
+      <<: *agent
+      MCP_AGENT_NAME: Finance Approver
+      MCP_SCOPES: "finance:view finance:approve"
+      MCP_RESOURCE: ${APPROVER_MCP_RESOURCE:?set APPROVER_MCP_RESOURCE}
+    ports: ["127.0.0.1:8003:8000"]
+    depends_on: [finance-view-api, finance-approve-api]
+    healthcheck: *mcp-health

@@ -1,0 +1,24 @@
+[project]
+name = "mcp-auth"
+version = "0.1.0"
+description = "Two finance APIs and an MCP server that calls them as the signed-in person, with Next-Identity Server."
+readme = "README.md"
+authors = [
+    { name = "sajanv88", email = "work@sajankumarv.com" }
+]
+requires-python = ">=3.15"
+dependencies = [
+    "fastapi[standard]>=0.168.4",
+    "httpx>=0.29.0",
+    "nextidp[mcp]>=0.5.0",
+    "python-dotenv>=1.2.4",
+]
+
+[project.scripts]
+finance-view-api = "mcp_auth.finance_view_api:main"
+finance-approve-api = "mcp_auth.finance_approve_api:main"
+finance-mcp = "mcp_auth.mcp_server:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
