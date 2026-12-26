@@ -7,6 +7,7 @@ it (RFC 8693) for a token meant for one finance API, with this server's own conf
 client (IDP_CLIENT_ID, IDP_CLIENT_SECRET), and calls the API with that.
 """
 
+from http import HTTPStatus
 from urllib.parse import urlsplit
 
 import httpx
@@ -57,6 +58,13 @@ async def _call_as_person(service: Service, scope: str, path: str) -> dict[str, 
     try:
         token = await idp.exchange_token(caller.token, resource=service.resource, scopes=[scope])
     except IdpError as error:
+        if error.status not in (HTTPStatus.BAD_REQUEST, HTTPStatus.FORBIDDEN):
+            # Not a decision about the person: the identity server is down or failing, or it
+            # doesn't accept this server's own client credentials (401).
+            raise ToolError(
+                f"Couldn't get a token for {service.resource}: this is a problem between the "
+                f"{MCP_AGENT_NAME} agent and the identity server, not a denial. {error.message}"
+            ) from error
         # The identity server's decision, not this server's: the person's token for this agent
         # has no `scope`, or the policy doesn't allow it.
         raise ToolError(
@@ -64,8 +72,13 @@ async def _call_as_person(service: Service, scope: str, path: str) -> dict[str, 
             f"(needs {scope}; this agent's token has {' '.join(caller.scopes) or 'no scopes'}). "
             f"Identity server: {error.message}"
         ) from error
-    async with httpx.AsyncClient(base_url=service.url, timeout=10) as client:
-        response = await client.get(path, headers={"Authorization": f"Bearer {token}"})
+    try:
+        async with httpx.AsyncClient(base_url=service.url, timeout=10) as client:
+            response = await client.get(path, headers={"Authorization": f"Bearer {token}"})
+    except httpx.RequestError as error:
+        raise ToolError(
+            f"Couldn't reach {service.url}{path} ({type(error).__name__}). Is the API running?"
+        ) from error
     if response.status_code != 200:
         raise ToolError(
             f"{service.url}{path} answered {response.status_code}: "
